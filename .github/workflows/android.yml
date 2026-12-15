@@ -1,0 +1,44 @@
+name: Build Android APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply Android patch
+        run: git apply shaghal-android.patch
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Generate project
+        run: |
+          chmod +x setup_android.sh
+          ./setup_android.sh
+
+      - name: Build APKs
+        working-directory: app
+        run: |
+          set -o pipefail
+          flutter build apk --release --split-per-abi -v 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Show errors
+        if: failure()
+        run: |
+          grep -nE "error:|Error:|FAILURE:|What went wrong|Execution failed|Could not |Manifest merger" build.log | head -60 || true
+          tail -n 80 build.log
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Shaghal-apk
+          path: app/build/app/outputs/flutter-apk/*.apk
