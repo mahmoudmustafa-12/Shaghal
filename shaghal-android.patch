@@ -1,0 +1,717 @@
+diff --git a/.github/workflows/release-android.yml b/.github/workflows/release-android.yml
+new file mode 100644
+index 0000000..3864e82
+--- /dev/null
++++ b/.github/workflows/release-android.yml
+@@ -0,0 +1,101 @@
++name: Release Android (APK)
++
++# تاج نسخة مستقرة (v1.0.0) ← بيبني ويرفع الـ APK على صفحة الـ Release.
++# أو شغّله يدويًا من Actions ← Run workflow لتجربة APK من غير تاج (بيطلع Artifact).
++on:
++  push:
++    tags:
++      - 'v[0-9]+.[0-9]+.[0-9]+'
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++
++      - uses: subosito/flutter-action@v2
++        with:
++          channel: stable
++
++      - name: Generate Android project and add packages
++        run: |
++          chmod +x setup_android.sh
++          ./setup_android.sh
++
++      # اختياري: لو ضفت الـ Secrets دي، الـ APK بيتوقّع بمفتاحك الثابت
++      # (وبكده تقدر تحدّث التطبيق فوق النسخة القديمة). من غيرها بيتوقّع بمفتاح debug
++      # بيتغيّر مع كل بناء، فلازم تمسح النسخة القديمة قبل ما تثبّت الجديدة.
++      #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
++      - name: Configure release signing (optional)
++        env:
++          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
++          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
++          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
++          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
++        run: |
++          if [ -n "$KEYSTORE_B64" ]; then
++            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/shaghal.jks"
++            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s\n' \
++              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" "$RUNNER_TEMP/shaghal.jks" \
++              > app/android/key.properties
++            echo "Signing with the provided keystore."
++          else
++            echo "No keystore secrets: falling back to the debug key."
++          fi
++
++      # --split-per-abi: ملفات أصغر بكتير (حزم media_kit وFFmpeg تقيلة). الأغلب arm64-v8a.
++      - name: Build APKs
++        working-directory: app
++        run: |
++          set -o pipefail
++          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
++            VERSION="${GITHUB_REF_NAME#v}"
++          else
++            VERSION="0.0.0"
++          fi
++          flutter build apk --release --split-per-abi \
++            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" \
++            -v 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
++
++      - name: Show build errors
++        if: failure()
++        run: |
++          echo "===== error lines ====="
++          grep -nE "error:|Error:|FAILURE:|What went wrong|Execution failed|Could not |minSdk|Manifest merger" build.log | head -80 || true
++          echo "===== last 120 lines ====="
++          tail -n 120 build.log
++
++      # أسماء ثابتة عشان لينك آخر نسخة يفضل شغال:
++      # https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk
++      - name: Rename APKs
++        run: |
++          mkdir -p dist
++          cd app/build/app/outputs/flutter-apk
++          for abi in arm64-v8a armeabi-v7a x86_64; do
++            if [ -f "app-$abi-release.apk" ]; then
++              cp "app-$abi-release.apk" "$GITHUB_WORKSPACE/dist/Shaghal-$abi.apk"
++            fi
++          done
++          ls -lh "$GITHUB_WORKSPACE/dist"
++
++      - uses: actions/upload-artifact@v4
++        with:
++          name: Shaghal-apk
++          path: dist/*.apk
++
++      - name: Publish GitHub Release
++        if: startsWith(github.ref, 'refs/tags/v')
++        uses: softprops/action-gh-release@v2
++        with:
++          name: Shaghal ${{ github.ref_name }}
++          files: dist/*.apk
++          generate_release_notes: true
+diff --git a/README.ar.md b/README.ar.md
+index cdd73a0..bbb72b2 100644
+--- a/README.ar.md
++++ b/README.ar.md
+@@ -150,6 +150,34 @@ flutter run -d windows
+ 
+ حط ملفات التجربة في `Documents\Shaghal`. المشغّل والفولدرات والفرز شغالين هنا؛ الزجاج النيتيف وControl Center وShare Extension وصور الفيديو بتاعة iOS لا.
+ 
++## أندرويد (10 فما فوق)
++
++> **الحالة: جديد / تجريبي.** نسخة أندرويد لسه ما اتجرّبتش على جهاز حقيقي. لو حصل خطأ افتح Issue وحط معاه لوج البناء أو logcat.
++
++نفس كود Flutter بيشتغل على أندرويد 10 (API 29) فما فوق. مشروع أندرويد بيتولّد بـ `setup_android.sh` (زي iOS)، والمانيفست والصلاحيات وخدمة التشغيل في الخلفية واستقبال المشاركة بيجوا من `android_templates/`.
++
++**التحميل:** [Shaghal-arm64-v8a.apk من آخر إصدار](https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk) (أغلب الموبايلات). الموبايلات القديمة 32-bit تستخدم `Shaghal-armeabi-v7a.apk`، والمحاكي `Shaghal-x86_64.apk`. فعّل التثبيت من مصادر غير معروفة لما أندرويد يسأل.
++
++**البناء بنفسك:** ادفع تاج `vX.Y.Z` (الـ workflow اسمه **Release Android (APK)** هيبنيه)، أو شغّله يدويًا من **Actions** وهتلاقي الـ APK في الـ Artifacts. محليًا: محتاج Flutter وAndroid SDK وJDK 17:
++
++```bash
++chmod +x setup_android.sh
++./setup_android.sh
++cd app
++flutter run                                   # على جهاز أو محاكي
++flutter build apk --release --split-per-abi   # ملفات APK للنشر
++```
++
++**التحديث فوق النسخة القديمة:** من غير مفتاح توقيع، الـ CI بيوقّع بمفتاح debug مؤقت بيتغيّر مع كل بناء، فأندرويد هيرفض التحديث (امسح القديم الأول). الحل: اعمل keystore مرة واحدة وضيف الـ Secrets دي في الريبو: `ANDROID_KEYSTORE_BASE64` (`base64 -w0 my.jks`) و`ANDROID_KEYSTORE_PASSWORD` و`ANDROID_KEY_ALIAS` و`ANDROID_KEY_PASSWORD`.
++
++**الفروق عن iOS**
++
++- مفيش Liquid Glass النيتيف (بيرجع للـ blur الشفاف)، والرجوع بإيماءة أندرويد العادية مش سحب الحافة بتاع iOS.
++- المكتبة جوّه فولدر التطبيق `Android/data/com.yalkhodary.shaghal/files/Shaghal`. استخدم **⋯ ← استيراد ملفات / استيراد فولدر**، أو انسخ الملفات بمدير ملفات أو USB وبعدها **⋯ ← تحديث**. أندرويد 11+ بيخفي `Android/data` عن أغلب مدراء الملفات، فالاستيراد من التطبيق أسهل.
++- مشاركة رابط من يوتيوب أو تيك توك أو المتصفح إلى **Shaghal** شغّالة من قائمة المشاركة.
++- الصور المصغّرة للفيديو بتشتغل لصيغ أكتر من iOS، بس بتعتمد على كودكات الجهاز.
++- أندرويد 13+ بيطلب إذن الإشعارات (لازم لإشعار التشغيل وأزرار شاشة القفل).
++
+ ## إضافة الموسيقى والفيديوهات
+ 
+ - **مشاركة عدة روابط:** اضغط **مشاركة ← Shaghal** من يوتيوب أو سفاري أو تيك توك أو إنستغرام لأكثر من رابط متتالي، وبعدها افتح **شغال ← التحميل** واضغط **تجهيز الكل** لتحديد الصيغة والجودة والفولدر لكل رابط.
+diff --git a/README.md b/README.md
+index 9526c8a..f5ede2d 100644
+--- a/README.md
++++ b/README.md
+@@ -148,6 +148,34 @@ flutter run -d windows
+ 
+ Put test files in `Documents\Shaghal`. The player, folders, sorting, and layout work here. Native Liquid Glass, Control Center controls, iOS Share Extension, and iOS thumbnails do not.
+ 
++## Android (10 or newer)
++
++> **Status: new / experimental.** The Android build has not been tested on a device yet. Please open an issue with the build log or logcat if something breaks.
++
++The same Flutter code runs on Android 10 (API 29) and newer. The Android project is generated by `setup_android.sh` (like iOS), with the manifest, permissions, background-playback service and share-intent handling coming from `android_templates/`.
++
++**Download:** [Shaghal-arm64-v8a.apk from the latest release](https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk) (most phones). Older 32-bit phones use `Shaghal-armeabi-v7a.apk`; emulators use `Shaghal-x86_64.apk`. Allow installing from unknown sources when Android asks.
++
++**Build it yourself:** push a `vX.Y.Z` tag (the **Release Android (APK)** workflow builds it), or run that workflow manually from **Actions** to get an APK artifact. Locally: Flutter + Android SDK + JDK 17, then:
++
++```bash
++chmod +x setup_android.sh
++./setup_android.sh
++cd app
++flutter run                                   # on a device / emulator
++flutter build apk --release --split-per-abi   # release APKs
++```
++
++**Updating in place:** without a signing key the CI signs with a throwaway debug key, so each build has a different signature and Android will refuse to update over the old one (uninstall first). To fix that, create a keystore once and add these repository secrets: `ANDROID_KEYSTORE_BASE64` (`base64 -w0 my.jks`), `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
++
++**Differences from iOS**
++
++- No native Liquid Glass (it falls back to the frosted blur). Back navigation uses Android's standard gesture instead of the iOS edge swipe.
++- The library lives in the app's own folder, `Android/data/com.yalkhodary.shaghal/files/Shaghal`. Use **⋯ → Import files / Import folder**, or copy files there with a file manager or USB, then tap **⋯ → Refresh**. Android 11+ hides `Android/data` from most file managers, so in-app import is the easy way.
++- Sharing a link from YouTube, TikTok, a browser, etc. to **Shaghal** works through Android's share sheet.
++- Video thumbnails work for more formats than on iOS, but depend on the device's codecs.
++- Android 13+ asks for notification permission (needed for the playback notification and lock-screen controls).
++
+ ## Adding your music and videos
+ 
+ - **Share from another app:** Tap **Share → Shaghal** in YouTube, Safari, TikTok, or Instagram. Share as many links in a row as you like, then open **Shaghal → Download** and tap **Configure all** to choose format, quality, and folder for each item.
+diff --git a/android_templates/AndroidManifest.xml b/android_templates/AndroidManifest.xml
+new file mode 100644
+index 0000000..2b3c9a6
+--- /dev/null
++++ b/android_templates/AndroidManifest.xml
+@@ -0,0 +1,92 @@
++<manifest xmlns:android="http://schemas.android.com/apk/res/android"
++    xmlns:tools="http://schemas.android.com/tools">
++
++    <!-- التحميل والتصفح -->
++    <uses-permission android:name="android.permission.INTERNET" />
++    <!-- التشغيل في الخلفية (audio_service + media_kit) -->
++    <uses-permission android:name="android.permission.WAKE_LOCK" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
++    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
++    <!-- إشعار المشغّل (أندرويد 13+) -->
++    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
++    <!-- استيراد فولدر من التخزين -->
++    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
++    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
++    <uses-permission
++        android:name="android.permission.READ_EXTERNAL_STORAGE"
++        android:maxSdkVersion="32" />
++
++    <application
++        android:name="${applicationName}"
++        android:label="Shaghal"
++        android:icon="@mipmap/ic_launcher"
++        android:usesCleartextTraffic="true"
++        android:enableOnBackInvokedCallback="true">
++
++        <activity
++            android:name=".MainActivity"
++            android:exported="true"
++            android:launchMode="singleTop"
++            android:taskAffinity=""
++            android:theme="@style/LaunchTheme"
++            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
++            android:hardwareAccelerated="true"
++            android:windowSoftInputMode="adjustResize">
++
++            <meta-data
++                android:name="io.flutter.embedding.android.NormalTheme"
++                android:resource="@style/NormalTheme" />
++
++            <intent-filter>
++                <action android:name="android.intent.action.MAIN" />
++                <category android:name="android.intent.category.LAUNCHER" />
++            </intent-filter>
++
++            <!-- مشاركة رابط (يوتيوب، تيك توك، المتصفح...) ← تبويب التحميل -->
++            <intent-filter>
++                <action android:name="android.intent.action.SEND" />
++                <category android:name="android.intent.category.DEFAULT" />
++                <data android:mimeType="text/plain" />
++            </intent-filter>
++
++            <!-- Deep link: shaghal://...?url=... -->
++            <intent-filter>
++                <action android:name="android.intent.action.VIEW" />
++                <category android:name="android.intent.category.DEFAULT" />
++                <category android:name="android.intent.category.BROWSABLE" />
++                <data android:scheme="shaghal" />
++            </intent-filter>
++        </activity>
++
++        <!-- خدمة التشغيل في الخلفية وأزرار الإشعار/السماعات -->
++        <service
++            android:name="com.ryanheise.audioservice.AudioService"
++            android:foregroundServiceType="mediaPlayback"
++            android:exported="true"
++            tools:ignore="Instantiatable">
++            <intent-filter>
++                <action android:name="android.media.browse.MediaBrowserService" />
++            </intent-filter>
++        </service>
++
++        <receiver
++            android:name="com.ryanheise.audioservice.MediaButtonReceiver"
++            android:exported="true"
++            tools:ignore="Instantiatable">
++            <intent-filter>
++                <action android:name="android.intent.action.MEDIA_BUTTON" />
++            </intent-filter>
++        </receiver>
++
++        <meta-data
++            android:name="flutterEmbedding"
++            android:value="2" />
++    </application>
++
++    <queries>
++        <intent>
++            <action android:name="android.intent.action.PROCESS_TEXT" />
++            <data android:mimeType="text/plain" />
++        </intent>
++    </queries>
++</manifest>
+diff --git a/android_templates/MainActivity.kt b/android_templates/MainActivity.kt
+new file mode 100644
+index 0000000..cf88a19
+--- /dev/null
++++ b/android_templates/MainActivity.kt
+@@ -0,0 +1,61 @@
++package com.yalkhodary.shaghal
++
++import android.content.Intent
++import com.ryanheise.audioservice.AudioServiceActivity
++import io.flutter.embedding.engine.FlutterEngine
++import io.flutter.plugin.common.MethodChannel
++
++/**
++ * بديل ShaghalBridge.swift على أندرويد: بيستقبل الروابط اللي بتتشارك للتطبيق
++ * (ACTION_SEND) ويبعتها لـ Dart على نفس القناة اللي بيستخدمها NativeBridge.
++ * AudioServiceActivity لازم عشان audio_service يشتغل صح.
++ */
++class MainActivity : AudioServiceActivity() {
++    private val channelName = "com.yalkhodary.shaghal/native"
++    private var channel: MethodChannel? = null
++    private val pending = mutableListOf<String>()
++
++    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
++        super.configureFlutterEngine(flutterEngine)
++        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
++        channel = ch
++        ch.setMethodCallHandler { call, result ->
++            when (call.method) {
++                "consumePendingSharedUrls" -> {
++                    result.success(ArrayList(pending))
++                    pending.clear()
++                }
++                "consumePendingSharedUrl" -> {
++                    result.success(pending.firstOrNull())
++                    pending.clear()
++                }
++                else -> result.notImplemented()
++            }
++        }
++        // الرابط اللي فتح التطبيق لأول مرة بيستنى هنا لحد ما Dart يطلبه
++        pending.addAll(extractUrls(intent))
++    }
++
++    override fun onNewIntent(intent: Intent) {
++        super.onNewIntent(intent)
++        setIntent(intent)
++        val urls = extractUrls(intent)
++        if (urls.isNotEmpty()) {
++            channel?.invokeMethod("onSharedUrls", urls)
++        }
++    }
++
++    private fun extractUrls(intent: Intent?): List<String> {
++        if (intent == null || intent.action != Intent.ACTION_SEND) return emptyList()
++        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return emptyList()
++        // عشان ما يتعالجش تاني لو الأكتيفيتي اتعمل لها recreate (تدوير الشاشة مثلاً)
++        intent.removeExtra(Intent.EXTRA_TEXT)
++        // المشاركة غالبًا بتبقى «عنوان + رابط»، فبنطلّع الروابط بس
++        return Regex("https?://\\S+")
++            .findAll(text)
++            .map { it.value.trim().trimEnd(')', ']', '>', ',', '.', '"', '\'') }
++            .filter { it.isNotEmpty() }
++            .distinct()
++            .toList()
++    }
++}
+diff --git a/android_templates/patch_gradle.py b/android_templates/patch_gradle.py
+new file mode 100755
+index 0000000..752bd29
+--- /dev/null
++++ b/android_templates/patch_gradle.py
+@@ -0,0 +1,73 @@
++#!/usr/bin/env python3
++"""يعدّل gradle بتاع app/android بعد flutter create:
++1) minSdk = 29 (أندرويد 10 فما فوق؛ ffmpeg_kit محتاج 24 على الأقل).
++2) توقيع release من android/key.properties لو الملف موجود وقت البناء،
++   وإلا بيفضل التوقيع الافتراضي (debug) زي ما flutter create عامله.
++شغّله من جوّه فولدر app.
++"""
++import pathlib
++import re
++import sys
++
++MIN_SDK = 29  # أندرويد 10+
++
++app_dir = pathlib.Path("android/app")
++kts = app_dir / "build.gradle.kts"
++groovy = app_dir / "build.gradle"
++
++if kts.exists():
++    path, is_kts = kts, True
++elif groovy.exists():
++    path, is_kts = groovy, False
++else:
++    sys.exit("patch_gradle: ما لقيتش android/app/build.gradle(.kts)")
++
++s = path.read_text(encoding="utf-8")
++
++# ---- 1) minSdk ----
++if is_kts:
++    s, n = re.subn(r"minSdk\s*=\s*[^\n]+", f"minSdk = {MIN_SDK}", s)
++else:
++    s, n = re.subn(r"minSdkVersion\s+[^\n]+", f"minSdkVersion {MIN_SDK}", s)
++if n == 0:
++    sys.exit("patch_gradle: ما لقيتش سطر minSdk، عدّله يدويًا إلى 29")
++print(f"patch_gradle: minSdk -> {MIN_SDK}")
++
++# ---- 2) توقيع اختياري ----
++if is_kts:
++    if "keystoreProperties" not in s:
++        header = (
++            "val keystoreProperties = java.util.Properties()\n"
++            'val keystorePropertiesFile = rootProject.file("key.properties")\n'
++            "if (keystorePropertiesFile.exists()) {\n"
++            "    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }\n"
++            "}\n\n"
++        )
++        signing = (
++            "    signingConfigs {\n"
++            '        create("release") {\n'
++            "            if (keystorePropertiesFile.exists()) {\n"
++            '                keyAlias = keystoreProperties["keyAlias"] as String\n'
++            '                keyPassword = keystoreProperties["keyPassword"] as String\n'
++            '                storeFile = file(keystoreProperties["storeFile"] as String)\n'
++            '                storePassword = keystoreProperties["storePassword"] as String\n'
++            "            }\n"
++            "        }\n"
++            "    }\n\n"
++        )
++        s, a = re.subn(r"(?m)^android\s*\{", lambda m: header + m.group(0), s, count=1)
++        s, b = re.subn(r"(?m)^(\s*)buildTypes\s*\{", lambda m: signing + m.group(0), s, count=1)
++        s, c = re.subn(
++            r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
++            'signingConfig = if (keystorePropertiesFile.exists()) '
++            'signingConfigs.getByName("release") else signingConfigs.getByName("debug")',
++            s,
++        )
++        if not (a and b and c):
++            print("patch_gradle: تحذير: ما قدرتش أضيف التوقيع الاختياري (الـ APK هيتوقّع بـ debug)")
++        else:
++            print("patch_gradle: توقيع release اختياري من key.properties")
++else:
++    print("patch_gradle: build.gradle (Groovy): تخطّيت التوقيع الاختياري")
++
++path.write_text(s, encoding="utf-8")
+diff --git a/flutter_launcher_icons_android.yaml b/flutter_launcher_icons_android.yaml
+new file mode 100644
+index 0000000..d4320a7
+--- /dev/null
++++ b/flutter_launcher_icons_android.yaml
+@@ -0,0 +1,6 @@
++flutter_launcher_icons:
++  ios: false
++  android: true
++  image_path: "assets/icon/icon.png"
++  adaptive_icon_background: "#010103"
++  adaptive_icon_foreground: "assets/icon/icon.png"
+diff --git a/lib/main.dart b/lib/main.dart
+index 0b029c2..ca089f9 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
+ import 'package:flutter_riverpod/flutter_riverpod.dart';
+ import 'package:liquid_design/liquid_design.dart' show LiquidGlassService, LiquidGlassStyle;
+ import 'package:media_kit/media_kit.dart';
++import 'package:permission_handler/permission_handler.dart';
+ 
+ import 'services/audio_handler.dart';
+ import 'services/download_manager.dart';
+@@ -38,6 +39,12 @@ Future<void> main() async {
+         androidNotificationChannelName: 'Shaghal',
+       ),
+     );
++    // أندرويد 13+: لازم إذن الإشعارات عشان يظهر مشغّل الإشعار وأزرار شاشة القفل.
++    if (Platform.isAndroid) {
++      try {
++        await Permission.notification.request();
++      } catch (_) {}
++    }
+   }
+ 
+   runApp(
+@@ -68,7 +75,7 @@ ThemeData _theme(Brightness b) {
+     highlightColor: dark ? Colors.white10 : Colors.black12,
+     pageTransitionsTheme: const PageTransitionsTheme(builders: {
+       TargetPlatform.iOS: _NoParallaxTransitions(),
+-      TargetPlatform.android: _NoParallaxTransitions(),
++      TargetPlatform.android: ZoomPageTransitionsBuilder(),
+     }),
+   );
+ }
+diff --git a/lib/services/importer.dart b/lib/services/importer.dart
+index d4001d8..cba4e2d 100644
+--- a/lib/services/importer.dart
++++ b/lib/services/importer.dart
+@@ -2,6 +2,7 @@ import 'dart:io';
+ 
+ import 'package:file_picker/file_picker.dart';
+ import 'package:path/path.dart' as p;
++import 'package:permission_handler/permission_handler.dart';
+ 
+ import '../core/media_formats.dart';
+ 
+@@ -11,6 +12,14 @@ class ImportResult {
+   final int skipped;
+ }
+ 
++/// أندرويد: قراءة ملفات فولدر خارجي محتاجة صلاحية الصوت/الفيديو (13+) أو التخزين (12-).
++Future<void> _ensureAndroidMediaAccess() async {
++  if (!Platform.isAndroid) return;
++  try {
++    await [Permission.audio, Permission.videos, Permission.storage].request();
++  } catch (_) {}
++}
++
+ Future<bool> _copy(File src, String dest) async {
+   try {
+     await Directory(p.dirname(dest)).create(recursive: true);
+@@ -48,6 +57,7 @@ Future<ImportResult> importFiles(String destRoot) async {
+ 
+ /// يختار المستخدم فولدر كامل، وتتنسخ ملفات الميديا اللي فيه بنفس هيكل الفولدرات.
+ Future<ImportResult> importFolder(String destRoot) async {
++  await _ensureAndroidMediaAccess();
+   final dir = await FilePicker.platform.getDirectoryPath();
+   if (dir == null) return const ImportResult(0, 0);
+ 
+diff --git a/lib/services/native_bridge.dart b/lib/services/native_bridge.dart
+index 78da503..655f04a 100644
+--- a/lib/services/native_bridge.dart
++++ b/lib/services/native_bridge.dart
+@@ -2,6 +2,9 @@ import 'dart:async';
+ import 'dart:io';
+ 
+ import 'package:app_links/app_links.dart';
++import 'package:ffmpeg_kit_flutter_new/ffmpeg_kit.dart';
++import 'package:ffmpeg_kit_flutter_new/ffmpeg_session.dart';
++import 'package:ffmpeg_kit_flutter_new/return_code.dart';
+ import 'package:flutter/services.dart';
+ 
+ class NativeBridge {
+@@ -29,7 +32,7 @@ class NativeBridge {
+       }
+     }
+ 
+-    if (Platform.isIOS) {
++    if (Platform.isIOS || Platform.isAndroid) {
+       _channel.setMethodCallHandler((call) async {
+         if (call.method == 'onSharedUrls') {
+           final arg = call.arguments;
+@@ -85,6 +88,25 @@ class NativeBridge {
+       return;
+     }
+ 
++    if (Platform.isAndroid) {
++      // أندرويد مفيهوش أمر ffmpeg في الـ PATH، فبنستخدم FFmpegKit.
++      await _runFfmpegKit([
++        '-y',
++        '-i',
++        videoPath,
++        '-i',
++        audioPath,
++        '-c',
++        'copy',
++        '-map',
++        '0:v:0',
++        '-map',
++        '1:a:0',
++        outputPath,
++      ]);
++      return;
++    }
++
+     final res = await Process.run('ffmpeg', [
+       '-y',
+       '-i',
+@@ -112,6 +134,21 @@ class NativeBridge {
+       return;
+     }
+ 
++    if (Platform.isAndroid) {
++      await _runFfmpegKit([
++        '-y',
++        '-i',
++        inputPath,
++        '-vn',
++        '-c:a',
++        'aac',
++        '-b:a',
++        '192k',
++        outputPath,
++      ]);
++      return;
++    }
++
+     final res = await Process.run('ffmpeg', [
+       '-y',
+       '-i',
+@@ -128,6 +165,23 @@ class NativeBridge {
+     }
+   }
+ 
++  Future<void> _runFfmpegKit(List<String> args) async {
++    final done = Completer<void>();
++    await FFmpegKit.executeWithArgumentsAsync(args, (FFmpegSession s) async {
++      final rc = await s.getReturnCode();
++      if (ReturnCode.isSuccess(rc)) {
++        if (!done.isCompleted) done.complete();
++      } else {
++        final logs = await s.getAllLogsAsString();
++        final tail = logs == null || logs.length <= 240
++            ? (logs ?? 'FFmpeg failed ($rc)')
++            : logs.substring(logs.length - 240);
++        if (!done.isCompleted) done.completeError(Exception(tail.trim()));
++      }
++    });
++    return done.future;
++  }
++
+   void dispose() {
+     _linkSub?.cancel();
+     _linkSub = null;
+diff --git a/lib/state/providers.dart b/lib/state/providers.dart
+index de9db74..8479800 100644
+--- a/lib/state/providers.dart
++++ b/lib/state/providers.dart
+@@ -169,8 +169,19 @@ class LibraryNotifier extends AsyncNotifier<List<MediaItem>> {
+ }
+ 
+ /// جذر المكتبة. iOS: Documents بتاع التطبيق (بيظهر في تطبيق «الملفات»).
++/// أندرويد: فولدر التطبيق الخارجي (Android/data/<package>/files/Shaghal) من غير أي صلاحيات.
+ /// غيره (للتجربة على Windows): فولدر Shaghal جوّه Documents.
+ Future<String> libraryRootPath() async {
++  if (Platform.isAndroid) {
++    Directory? ext;
++    try {
++      ext = await getExternalStorageDirectory();
++    } catch (_) {}
++    final base = ext ?? await getApplicationDocumentsDirectory();
++    final root = p.join(base.path, 'Shaghal');
++    Directory(root).createSync(recursive: true);
++    return root;
++  }
+   final docs = await getApplicationDocumentsDirectory();
+   if (!Platform.isIOS) {
+     final root = p.join(docs.path, 'Shaghal');
+diff --git a/lib/ui/legal_page.dart b/lib/ui/legal_page.dart
+index d111100..2392fce 100644
+--- a/lib/ui/legal_page.dart
++++ b/lib/ui/legal_page.dart
+@@ -139,8 +139,8 @@ class TermsPage extends ConsumerWidget {
+                       const SizedBox(height: 14),
+                       Text(
+                         s.t(
+-                            'تحكم هذه الشروط استخدامك لتطبيق Shaghal، وهو مشغّل صوت وفيديو يعمل دون إنترنت على iOS. باستخدامك التطبيق فأنت توافق عليها.',
+-                            'These Terms govern your use of Shaghal, an offline audio and video player for iOS. By using the App you agree to them.'),
++                            'تحكم هذه الشروط استخدامك لتطبيق Shaghal، وهو مشغّل صوت وفيديو يعمل دون إنترنت على iOS وأندرويد. باستخدامك التطبيق فأنت توافق عليها.',
++                            'These Terms govern your use of Shaghal, an offline audio and video player for iOS and Android. By using the App you agree to them.'),
+                         style: const TextStyle(fontSize: 15, height: 1.5),
+                       ),
+                       for (final sec in secs) ...[
+diff --git a/lib/ui/library_page.dart b/lib/ui/library_page.dart
+index 73ceb1d..b678072 100644
+--- a/lib/ui/library_page.dart
++++ b/lib/ui/library_page.dart
+@@ -2189,12 +2189,19 @@ class _SectionList extends ConsumerWidget {
+         child: Padding(
+           padding: const EdgeInsets.all(32),
+           child: Text(
+-            s.t(
+-              'مفيش ملفات لسه.\nانقل ملفاتك من تطبيق «الملفات» ← على iPhone ← Shaghal '
+-                  'وبعدها اضغط تحديث. الفولدرات هتتحفظ زي ما هي.',
+-              'No files yet.\nMove your files from the Files app → On My iPhone → Shaghal, '
+-                  'then tap Refresh. Folders are kept as they are.',
+-            ),
++            Platform.isAndroid
++                ? s.t(
++                    'مفيش ملفات لسه.\nاضغط ⋯ ← استيراد ملفات أو استيراد فولدر، '
++                        'والفولدرات هتتحفظ زي ما هي.',
++                    'No files yet.\nTap ⋯ → Import files or Import folder. '
++                        'Folders are kept as they are.',
++                  )
++                : s.t(
++                    'مفيش ملفات لسه.\nانقل ملفاتك من تطبيق «الملفات» ← على iPhone ← Shaghal '
++                        'وبعدها اضغط تحديث. الفولدرات هتتحفظ زي ما هي.',
++                    'No files yet.\nMove your files from the Files app → On My iPhone → Shaghal, '
++                        'then tap Refresh. Folders are kept as they are.',
++                  ),
+             textAlign: TextAlign.center,
+             style: TextStyle(height: 1.7, color: context.fg70),
+           ),
+diff --git a/setup_android.sh b/setup_android.sh
+new file mode 100755
+index 0000000..42eeeb4
+--- /dev/null
++++ b/setup_android.sh
+@@ -0,0 +1,37 @@
++#!/usr/bin/env bash
++# يولّد مشروع أندرويد (محتاج Flutter + Android SDK + JDK 17). من جوّه فولدر الريبو:
++#   chmod +x setup_android.sh && ./setup_android.sh
++#   cd app && flutter run                          # على جهاز/محاكي
++#   cd app && flutter build apk --release --split-per-abi
++set -euo pipefail
++
++flutter create --platforms=android --project-name shaghal --org com.yalkhodary app
++rm -rf app/test
++cp -R lib/. app/lib/
++mkdir -p app/assets/icon
++cp assets/icon/icon.png app/assets/icon/icon.png
++cp flutter_launcher_icons_android.yaml app/flutter_launcher_icons.yaml
++cd app
++
++# media_kit_libs_android_video بدل media_kit_libs_ios_video
++flutter pub add flutter_riverpod media_kit media_kit_video media_kit_libs_android_video path_provider path file_picker:^10.0.0 audio_service audio_session audio_metadata_reader video_thumbnail youtube_explode_dart:^3.1.0 webview_flutter:^4.14.0 dio:^5.11.1 app_links:^7.2.2 ffmpeg_kit_flutter_new:^5.0.0 permission_handler
++
++# liquid_design متعدّلة جوّه الريبو. على أندرويد بتشتغل بالـ fallback (blur شفاف).
++flutter pub add 'liquid_design:{"path":"../packages/liquid_design"}'
++
++flutter pub add --dev flutter_launcher_icons
++dart run flutter_launcher_icons
++
++# المانيفست (صلاحيات + خدمة التشغيل + استقبال المشاركة) و MainActivity
++cp ../android_templates/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
++find android/app/src/main -name 'MainActivity.*' -delete
++KT_DIR=android/app/src/main/kotlin/com/yalkhodary/shaghal
++mkdir -p "$KT_DIR"
++cp ../android_templates/MainActivity.kt "$KT_DIR/MainActivity.kt"
++
++# minSdk 24 + توقيع release اختياري
++python3 ../android_templates/patch_gradle.py
++
++flutter pub get
++flutter analyze || true
++echo "جاهز. شغّل: cd app && flutter run   (أو flutter build apk --release --split-per-abi)"
