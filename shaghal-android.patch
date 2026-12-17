@@ -1,9 +1,9 @@
 diff --git a/.github/workflows/release-android.yml b/.github/workflows/release-android.yml
 new file mode 100644
-index 0000000..3864e82
+index 0000000..bcd75b7
 --- /dev/null
 +++ b/.github/workflows/release-android.yml
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,103 @@
 +name: Release Android (APK)
 +
 +# تاج نسخة مستقرة (v1.0.0) ← بيبني ويرفع الـ APK على صفحة الـ Release.
@@ -33,6 +33,8 @@ index 0000000..3864e82
 +          channel: stable
 +
 +      - name: Generate Android project and add packages
++        env:
++          SHAGHAL_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && '1' || '0' }}
 +        run: |
 +          chmod +x setup_android.sh
 +          ./setup_android.sh
@@ -350,17 +352,19 @@ index 0000000..cf88a19
 +}
 diff --git a/android_templates/patch_gradle.py b/android_templates/patch_gradle.py
 new file mode 100755
-index 0000000..752bd29
+index 0000000..014c7c7
 --- /dev/null
 +++ b/android_templates/patch_gradle.py
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,78 @@
 +#!/usr/bin/env python3
 +"""يعدّل gradle بتاع app/android بعد flutter create:
 +1) minSdk = 29 (أندرويد 10 فما فوق؛ ffmpeg_kit محتاج 24 على الأقل).
-+2) توقيع release من android/key.properties لو الملف موجود وقت البناء،
-+   وإلا بيفضل التوقيع الافتراضي (debug) زي ما flutter create عامله.
++2) توقيع release من android/key.properties، وده بيتفعّل بس لو SHAGHAL_SIGNING=1
++   (الـ workflow بيحطها لما تضيف Secrets التوقيع). غير كده build.gradle.kts بيفضل
++   زي ما flutter create عامله (توقيع debug).
 +شغّله من جوّه فولدر app.
 +"""
++import os
 +import pathlib
 +import re
 +import sys
@@ -390,10 +394,12 @@ index 0000000..752bd29
 +print(f"patch_gradle: minSdk -> {MIN_SDK}")
 +
 +# ---- 2) توقيع اختياري ----
-+if is_kts:
++if os.environ.get("SHAGHAL_SIGNING") != "1":
++    print("patch_gradle: من غير توقيع release (debug)")
++elif is_kts:
 +    if "keystoreProperties" not in s:
 +        header = (
-+            "val keystoreProperties = java.util.Properties()\n"
++            "val keystoreProperties = Properties()\n"
 +            'val keystorePropertiesFile = rootProject.file("key.properties")\n'
 +            "if (keystorePropertiesFile.exists()) {\n"
 +            "    keystorePropertiesFile.inputStream().use { keystoreProperties.load(it) }\n"
@@ -412,6 +418,7 @@ index 0000000..752bd29
 +            "    }\n\n"
 +        )
 +        s, a = re.subn(r"(?m)^android\s*\{", lambda m: header + m.group(0), s, count=1)
++        s = "import java.util.Properties\n\n" + s
 +        s, b = re.subn(r"(?m)^(\s*)buildTypes\s*\{", lambda m: signing + m.group(0), s, count=1)
 +        s, c = re.subn(
 +            r'signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)',
