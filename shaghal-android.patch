@@ -352,10 +352,10 @@ index 0000000..cf88a19
 +}
 diff --git a/android_templates/patch_gradle.py b/android_templates/patch_gradle.py
 new file mode 100755
-index 0000000..014c7c7
+index 0000000..e011928
 --- /dev/null
 +++ b/android_templates/patch_gradle.py
-@@ -0,0 +1,78 @@
+@@ -0,0 +1,98 @@
 +#!/usr/bin/env python3
 +"""يعدّل gradle بتاع app/android بعد flutter create:
 +1) minSdk = 29 (أندرويد 10 فما فوق؛ ffmpeg_kit محتاج 24 على الأقل).
@@ -392,6 +392,26 @@ index 0000000..014c7c7
 +if n == 0:
 +    sys.exit("patch_gradle: ما لقيتش سطر minSdk، عدّله يدويًا إلى 29")
 +print(f"patch_gradle: minSdk -> {MIN_SDK}")
++
++# ---- 1b) compileSdk ----
++# permission_handler_android الجديدة بتطلب compileSdk 37 أو أحدث، وقالب Flutter بيستخدم 36.
++# maxOf بيخلّي القيمة 37 على الأقل ولو Flutter رفعها لاحقًا يفضل الأعلى.
++MIN_COMPILE_SDK = 37
++if is_kts:
++    s, n2 = re.subn(
++        r"compileSdk\s*=\s*[^\n]+",
++        f"compileSdk = maxOf(flutter.compileSdkVersion, {MIN_COMPILE_SDK})",
++        s,
++    )
++else:
++    s, n2 = re.subn(
++        r"compileSdkVersion\s+[^\n]+",
++        f"compileSdkVersion Math.max(flutter.compileSdkVersion, {MIN_COMPILE_SDK})",
++        s,
++    )
++if n2 == 0:
++    sys.exit("patch_gradle: ما لقيتش سطر compileSdk، عدّله يدويًا إلى 37")
++print(f"patch_gradle: compileSdk -> max(flutter, {MIN_COMPILE_SDK})")
 +
 +# ---- 2) توقيع اختياري ----
 +if os.environ.get("SHAGHAL_SIGNING") != "1":
