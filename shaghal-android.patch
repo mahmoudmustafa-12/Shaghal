@@ -1,13 +1,14 @@
 diff --git a/.github/workflows/release-android.yml b/.github/workflows/release-android.yml
 new file mode 100644
-index 0000000..bcd75b7
+index 0000000..df9808c
 --- /dev/null
 +++ b/.github/workflows/release-android.yml
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,55 @@
 +name: Release Android (APK)
 +
 +# تاج نسخة مستقرة (v1.0.0) ← بيبني ويرفع الـ APK على صفحة الـ Release.
 +# أو شغّله يدويًا من Actions ← Run workflow لتجربة APK من غير تاج (بيطلع Artifact).
++# ci_android.sh بيجرّب release ثم release بدون shrink ثم debug، ويكتب الملخص في صفحة التشغيلة.
 +on:
 +  push:
 +    tags:
@@ -32,74 +33,25 @@ index 0000000..bcd75b7
 +        with:
 +          channel: stable
 +
-+      - name: Generate Android project and add packages
-+        env:
-+          SHAGHAL_SIGNING: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && '1' || '0' }}
-+        run: |
-+          chmod +x setup_android.sh
-+          ./setup_android.sh
-+
-+      # اختياري: لو ضفت الـ Secrets دي، الـ APK بيتوقّع بمفتاحك الثابت
-+      # (وبكده تقدر تحدّث التطبيق فوق النسخة القديمة). من غيرها بيتوقّع بمفتاح debug
-+      # بيتغيّر مع كل بناء، فلازم تمسح النسخة القديمة قبل ما تثبّت الجديدة.
++      # التوقيع اختياري: ضيف الـ Secrets دي لو عايز تحدّث التطبيق فوق النسخة القديمة
 +      #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-+      - name: Configure release signing (optional)
-+        env:
-+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-+        run: |
-+          if [ -n "$KEYSTORE_B64" ]; then
-+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/shaghal.jks"
-+            printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s\n' \
-+              "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" "$RUNNER_TEMP/shaghal.jks" \
-+              > app/android/key.properties
-+            echo "Signing with the provided keystore."
-+          else
-+            echo "No keystore secrets: falling back to the debug key."
-+          fi
-+
-+      # --split-per-abi: ملفات أصغر بكتير (حزم media_kit وFFmpeg تقيلة). الأغلب arm64-v8a.
 +      - name: Build APKs
-+        working-directory: app
-+        run: |
-+          set -o pipefail
-+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-+            VERSION="${GITHUB_REF_NAME#v}"
-+          else
-+            VERSION="0.0.0"
-+          fi
-+          flutter build apk --release --split-per-abi \
-+            --build-name "$VERSION" --build-number "$GITHUB_RUN_NUMBER" \
-+            -v 2>&1 | tee "$GITHUB_WORKSPACE/build.log"
-+
-+      - name: Show build errors
-+        if: failure()
-+        run: |
-+          echo "===== error lines ====="
-+          grep -nE "error:|Error:|FAILURE:|What went wrong|Execution failed|Could not |minSdk|Manifest merger" build.log | head -80 || true
-+          echo "===== last 120 lines ====="
-+          tail -n 120 build.log
-+
-+      # أسماء ثابتة عشان لينك آخر نسخة يفضل شغال:
-+      # https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk
-+      - name: Rename APKs
-+        run: |
-+          mkdir -p dist
-+          cd app/build/app/outputs/flutter-apk
-+          for abi in arm64-v8a armeabi-v7a x86_64; do
-+            if [ -f "app-$abi-release.apk" ]; then
-+              cp "app-$abi-release.apk" "$GITHUB_WORKSPACE/dist/Shaghal-$abi.apk"
-+            fi
-+          done
-+          ls -lh "$GITHUB_WORKSPACE/dist"
++        env:
++          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
++          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
++          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
++          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
++        run: bash ci_android.sh
 +
 +      - uses: actions/upload-artifact@v4
++        if: always()
 +        with:
 +          name: Shaghal-apk
 +          path: dist/*.apk
++          if-no-files-found: ignore
 +
++      # أسماء ثابتة عشان لينك آخر نسخة يفضل شغال:
++      # https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk
 +      - name: Publish GitHub Release
 +        if: startsWith(github.ref, 'refs/tags/v')
 +        uses: softprops/action-gh-release@v2
@@ -107,6 +59,17 @@ index 0000000..bcd75b7
 +          name: Shaghal ${{ github.ref_name }}
 +          files: dist/*.apk
 +          generate_release_notes: true
+diff --git a/.gitignore b/.gitignore
+index 440ba65..280ed3b 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -3,3 +3,6 @@ app/
+ .dart_tool/
+ build/
+ *.ipa
++# مخرجات ci_android.sh
++dist/
++build-*.log
 diff --git a/README.ar.md b/README.ar.md
 index cdd73a0..31b835c 100644
 --- a/README.ar.md
@@ -454,18 +417,83 @@ index 0000000..e011928
 +    print("patch_gradle: build.gradle (Groovy): تخطّيت التوقيع الاختياري")
 +
 +path.write_text(s, encoding="utf-8")
+diff --git a/android_templates/release-android.yml b/android_templates/release-android.yml
+new file mode 100644
+index 0000000..65c17ab
+--- /dev/null
++++ b/android_templates/release-android.yml
+@@ -0,0 +1,57 @@
++# انقل الملف ده إلى .github/workflows/release-android.yml (مفروض يبقى هناك عشان GitHub يشغّله).
++# محطوط هنا في android_templates/ لأن التوكن بتاع الـ PR مش بيقدر يدفع ملفات workflows.
++name: Release Android (APK)
++
++# تاج نسخة مستقرة (v1.0.0) ← بيبني ويرفع الـ APK على صفحة الـ Release.
++# أو شغّله يدويًا من Actions ← Run workflow لتجربة APK من غير تاج (بيطلع Artifact).
++# ci_android.sh بيجرّب release ثم release بدون shrink ثم debug، ويكتب الملخص في صفحة التشغيلة.
++on:
++  push:
++    tags:
++      - 'v[0-9]+.[0-9]+.[0-9]+'
++  workflow_dispatch:
++
++permissions:
++  contents: write
++
++jobs:
++  build:
++    runs-on: ubuntu-latest
++    steps:
++      - uses: actions/checkout@v4
++
++      - uses: actions/setup-java@v4
++        with:
++          distribution: temurin
++          java-version: '17'
++
++      - uses: subosito/flutter-action@v2
++        with:
++          channel: stable
++
++      # التوقيع اختياري: ضيف الـ Secrets دي لو عايز تحدّث التطبيق فوق النسخة القديمة
++      #   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
++      - name: Build APKs
++        env:
++          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
++          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
++          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
++          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
++        run: bash ci_android.sh
++
++      - uses: actions/upload-artifact@v4
++        if: always()
++        with:
++          name: Shaghal-apk
++          path: dist/*.apk
++          if-no-files-found: ignore
++
++      # أسماء ثابتة عشان لينك آخر نسخة يفضل شغال:
++      # https://github.com/UserJoo9/Shaghal/releases/latest/download/Shaghal-arm64-v8a.apk
++      - name: Publish GitHub Release
++        if: startsWith(github.ref, 'refs/tags/v')
++        uses: softprops/action-gh-release@v2
++        with:
++          name: Shaghal ${{ github.ref_name }}
++          files: dist/*.apk
++          generate_release_notes: true
 diff --git a/ci_android.sh b/ci_android.sh
 new file mode 100755
-index 0000000..d7d310e
+index 0000000..66b74b6
 --- /dev/null
 +++ b/ci_android.sh
-@@ -0,0 +1,75 @@
+@@ -0,0 +1,132 @@
 +#!/usr/bin/env bash
 +# بيبني APK أندرويد في GitHub Actions ويجرّب ٣ طرق ورا بعض لحد ما واحدة تنجح:
 +#   1) release عادي   2) release بدون تصغير الكود (--no-shrink)   3) debug (أضمن، بس أتقل)
 +# ملخص الأخطاء بيتكتب في صفحة Summary بتاعة التشغيلة، والـ APK في dist/
 +set -uo pipefail
 +
++ORIG_JAVA_HOME="${JAVA_HOME:-}"
++ORIG_PATH="$PATH"
 +ROOT="$(pwd)"
 +SUMMARY="${GITHUB_STEP_SUMMARY:-/dev/null}"
 +mkdir -p dist
@@ -481,11 +509,59 @@ index 0000000..d7d310e
 +  } >> "$SUMMARY"
 +}
 +
++# فحص lint بتاع release (lintVital*) بيقع على JDK 17 (List.removeLast محتاجة Java 21)
++# وملوش لازمة في بناء APK. بنستخدم JDK 21 لو موجود، وبنعطّل lintVital بملف init.
++INIT_DIR="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
++INIT_FILE="$INIT_DIR/shaghal-nolint.gradle"
++
++use_jdk21() {
++  if [ -n "${JAVA_HOME_21_X64:-}" ] && [ -x "$JAVA_HOME_21_X64/bin/java" ]; then
++    export JAVA_HOME="$JAVA_HOME_21_X64"
++    export PATH="$JAVA_HOME/bin:$ORIG_PATH"
++    echo "بنستخدم JDK 21: $JAVA_HOME"
++  else
++    echo "JDK 21 مش موجود، هنكمّل بالـ JDK الحالي"
++  fi
++}
++use_orig_jdk() {
++  if [ -n "$ORIG_JAVA_HOME" ]; then export JAVA_HOME="$ORIG_JAVA_HOME"; else unset JAVA_HOME; fi
++  export PATH="$ORIG_PATH"
++}
++lint_off() {
++  mkdir -p "$INIT_DIR"
++  cat > "$INIT_FILE" <<'EOG'
++allprojects {
++    tasks.configureEach { task ->
++        if (task.name.startsWith("lintVital")) {
++            task.enabled = false
++        }
++    }
++}
++EOG
++}
++lint_on() { rm -f "$INIT_FILE"; }
++
++# توقيع release بمفتاحك (اختياري): لو الـ Secrets دي موجودة بيتوقّع بيه الـ APK، وبكده تقدر
++# تحدّث التطبيق فوق النسخة القديمة. من غيرها بيتوقّع بمفتاح debug بيتغيّر مع كل بناء.
++#   ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
++if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
++  export SHAGHAL_SIGNING=1
++fi
++
 +if ! ./setup_android.sh; then
 +  { echo "### ❌ فشل إعداد المشروع (setup_android.sh)"; } >> "$SUMMARY"
 +  exit 1
 +fi
 +cd app
++
++if [ "${SHAGHAL_SIGNING:-0}" = "1" ]; then
++  KS="${RUNNER_TEMP:-/tmp}/shaghal.jks"
++  echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$KS"
++  printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=%s\n' \
++    "${ANDROID_KEYSTORE_PASSWORD:-}" "${ANDROID_KEY_PASSWORD:-}" "${ANDROID_KEY_ALIAS:-}" "$KS" \
++    > android/key.properties
++  echo "بنوقّع بالمفتاح اللي إنت ضفته."
++fi
 +
 +build() {  # $1 = اسم المحاولة ، الباقي = أعلام flutter build apk
 +  local name="$1"; shift
@@ -503,12 +579,19 @@ index 0000000..d7d310e
 +}
 +
 +KIND=""
++use_jdk21
++lint_off
 +if build release --release --split-per-abi; then
 +  KIND="release"
 +elif build release-noshrink --release --split-per-abi --no-shrink; then
 +  KIND="release (بدون تصغير الكود)"
-+elif build debug --debug --target-platform android-arm64; then
-+  KIND="debug (نسخة تجريبية أتقل، بس بتشتغل)"
++else
++  # الطريقة المجرّبة (debug): بنرجع للإعدادات الأصلية من غير أي تعديلات
++  lint_on
++  use_orig_jdk
++  if build debug --debug --target-platform android-arm64; then
++    KIND="debug (نسخة تجريبية أتقل، بس بتشتغل)"
++  fi
 +fi
 +
 +if [ -z "$KIND" ]; then
@@ -519,7 +602,7 @@ index 0000000..d7d310e
 +OUT=build/app/outputs/flutter-apk
 +for f in "$OUT"/*.apk; do
 +  [ -f "$f" ] || continue
-+  b="$(basename "$f" .apk)"; b="${b#app-}"
++  b="$(basename "$f" .apk)"; b="${b#app-}"; b="${b%-release}"
 +  cp "$f" "$ROOT/dist/Shaghal-$b.apk"
 +done
 +
@@ -527,7 +610,7 @@ index 0000000..d7d310e
 +  echo "## ✅ تم بناء التطبيق ($KIND)"
 +  echo
 +  echo "نزّل **Shaghal-apk** من قسم Artifacts تحت، وثبّت:"
-+  echo '- الأغلب: `Shaghal-arm64-v8a-release.apk` (أو `Shaghal-debug.apk` لو ده اللي طلع)'
++  echo '- الأغلب: `Shaghal-arm64-v8a.apk` (أو `Shaghal-debug.apk` لو ده اللي طلع)'
 +  echo
 +  echo '```'
 +  ls -lh "$ROOT/dist"
@@ -751,10 +834,10 @@ index d111100..2392fce 100644
                        ),
                        for (final sec in secs) ...[
 diff --git a/lib/ui/library_page.dart b/lib/ui/library_page.dart
-index 73ceb1d..b678072 100644
+index 4749f8e..9f2651d 100644
 --- a/lib/ui/library_page.dart
 +++ b/lib/ui/library_page.dart
-@@ -2189,12 +2189,19 @@ class _SectionList extends ConsumerWidget {
+@@ -2198,12 +2198,19 @@ class _SectionList extends ConsumerWidget {
          child: Padding(
            padding: const EdgeInsets.all(32),
            child: Text(
