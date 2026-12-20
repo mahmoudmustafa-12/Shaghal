@@ -1,0 +1,28 @@
+name: Prepare Android PR branch
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Create android-support branch from upstream
+        run: |
+          cp shaghal-android.patch /tmp/android.patch
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git remote add upstream https://github.com/UserJoo9/Shaghal.git
+          git fetch upstream main
+          git checkout -B android-support upstream/main
+          git apply --exclude='.github/workflows/*' /tmp/android.patch
+          git add -A
+          git commit -m "Add Android support (Android 10+)"
+          git push --force origin android-support
